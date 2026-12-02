@@ -9,6 +9,10 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.text.Editable
+import android.text.TextWatcher
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,6 +32,10 @@ class MainActivity : Activity() {
     private lateinit var results: LinearLayout
     private lateinit var player: WebView
     private lateinit var status: TextView
+    private lateinit var suggestions: LinearLayout
+    private val suggestionHandler = Handler(Looper.getMainLooper())
+    private var suggestionTask: Runnable? = null
+    private var currentVideoId: String? = null
     private val queue = mutableListOf<Pair<String,String>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,7 +75,14 @@ class MainActivity : Activity() {
         searchRow.addView(searchBox, LinearLayout.LayoutParams(0,58,1f))
         searchRow.addView(button("CARI") { searchSongs() })
         root.addView(searchRow)
-        status = label("Masukkan kata kunci, lalu pilih CARI.", 13f, Color.LTGRAY)
+        suggestions = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(25,20,38)) }
+        root.addView(suggestions)
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { scheduleSuggestions(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        status = label("Ketik judul lagu atau nama penyanyi.", 13f, Color.LTGRAY)
         root.addView(status)
         val body = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
         results = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -75,12 +90,14 @@ class MainActivity : Activity() {
         body.addView(leftScroll, LinearLayout.LayoutParams(0,-1,1.1f))
         player = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
-            settings.javaScriptEnabled=true; settings.domStorageEnabled=true; settings.mediaPlaybackRequiresUserGesture=true
+            settings.javaScriptEnabled=true; settings.domStorageEnabled=true; settings.mediaPlaybackRequiresUserGesture=false
+            isFocusable=false; isFocusableInTouchMode=false
             webChromeClient=WebChromeClient(); webViewClient=WebViewClient()
         }
         body.addView(player, LinearLayout.LayoutParams(0,-1,1.4f))
         root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
         val footer = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        footer.addView(button("JEDA / LANJUT") { player.evaluateJavascript("if(window.ytPlayer){if(window.ytPlayer.getPlayerState()===1){window.ytPlayer.pauseVideo()}else{window.ytPlayer.playVideo()}}", null) })
         footer.addView(button("ANTREAN: 0") { showQueue() })
         footer.addView(button("MIKROFON") { requestMic() })
         footer.addView(label("Skor otomatis akan ditambahkan setelah acuan nada lagu tersedia.", 11f, Color.LTGRAY))
@@ -88,16 +105,41 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun scheduleSuggestions(raw: String) {
+        suggestionTask?.let { suggestionHandler.removeCallbacks(it) }
+        val query = raw.trim()
+        if (query.length < 2) { suggestions.removeAllViews(); return }
+        val task = Runnable {
+            worker.execute {
+                try {
+                    val q = URLEncoder.encode(query, "UTF-8")
+                    val url = URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$q")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.connectTimeout=8000; conn.readTimeout=8000
+                    val data = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = org.json.JSONArray(data).getJSONArray(1)
+                    val values = (0 until arr.length()).map { arr.getString(it) }.take(6)
+                    runOnUiThread {
+                        suggestions.removeAllViews()
+                        values.forEach { value ->
+                            suggestions.addView(button("⌕  $value") {
+                                searchBox.setText(value); searchBox.setSelection(value.length); suggestions.removeAllViews(); searchSongs()
+                            })
+                        }
+                    }
+                } catch (_: Exception) { }
+            }
+        }
+        suggestionTask = task
+        suggestionHandler.postDelayed(task, 350)
+    }
+
     private fun searchSongs() {
         val query = searchBox.text.toString().trim()
         if (query.isEmpty()) { status.text="Ketik judul lagu atau nama penyanyi."; return }
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
-            status.text="API key YouTube belum dipasang. Gunakan tombol pencarian YouTube."
+            status.text="API key YouTube belum dipasang. Hasil lagu belum dapat ditampilkan di dalam aplikasi."
             results.removeAllViews()
-            results.addView(button("BUKA PENCARIAN YOUTUBE") {
-                val q=URLEncoder.encode("$query karaoke","UTF-8")
-                player.loadUrl("https://www.youtube.com/results?search_query=$q")
-            })
             return
         }
         status.text="Sedang mencari lagu…"
@@ -116,13 +158,11 @@ class MainActivity : Activity() {
                     found.add(Triple(id,snippet.getString("title"),snippet.getString("channelTitle")))
                 }
                 runOnUiThread {
-                    results.removeAllViews(); status.text="Ditemukan ${found.size} video karaoke."
+                    suggestions.removeAllViews(); results.removeAllViews(); status.text="Ditemukan ${found.size} video karaoke. Pilih lagu dengan tombol arah lalu OK."
                     found.forEach { (id,title,channel) ->
                         val row=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(4,4,4,8) }
-                        row.addView(label(title,14f))
-                        row.addView(label(channel,11f,Color.LTGRAY))
-                        row.addView(button("PUTAR") { playVideo(id); queue.add(id to title) })
-                        row.addView(button("TAMBAH ANTREAN") { queue.add(id to title); status.text="Ditambahkan ke antrean: ${queue.size} lagu." })
+                        row.addView(button("▶  $title  •  $channel") { playVideo(id); currentVideoId=id; if (queue.none { it.first==id }) queue.add(id to title); status.text="Memutar: $title" })
+                        row.addView(button("+ TAMBAH ANTREAN") { queue.add(id to title); status.text="Ditambahkan ke antrean: ${queue.size} lagu." })
                         results.addView(row)
                     }
                 }
@@ -133,7 +173,7 @@ class MainActivity : Activity() {
     }
 
     private fun playVideo(id: String) {
-        val html="""<!doctype html><html><body style="margin:0;background:#000"><div id="player"></div><script src="https://www.youtube.com/iframe_api"></script><script>function onYouTubeIframeAPIReady(){new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',playerVars:{autoplay:1,controls:1,playsinline:1,rel:0}});}</script></body></html>"""
+        val html="""<!doctype html><html><body style="margin:0;background:#000"><div id="player"></div><script src="https://www.youtube.com/iframe_api"></script><script>function onYouTubeIframeAPIReady(){window.ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',playerVars:{autoplay:1,controls:0,disablekb:1,playsinline:1,rel:0}});}</script></body></html>"""
         player.loadDataWithBaseURL("https://www.youtube-nocookie.com",html,"text/html","UTF-8",null)
     }
 
