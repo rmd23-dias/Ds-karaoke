@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var player: WebView
     private lateinit var status: TextView
     private lateinit var suggestions: LinearLayout
+    private lateinit var queueButton: Button
     private val suggestionHandler = Handler(Looper.getMainLooper())
     private var suggestionTask: Runnable? = null
     private var currentVideoId: String? = null
@@ -98,7 +99,7 @@ class MainActivity : Activity() {
         root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
         val footer = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         footer.addView(button("JEDA / LANJUT") { player.evaluateJavascript("if(window.ytPlayer){if(window.ytPlayer.getPlayerState()===1){window.ytPlayer.pauseVideo()}else{window.ytPlayer.playVideo()}}", null) })
-        footer.addView(button("ANTREAN: 0") { showQueue() })
+        footer.addView(button("ANTREAN (0)") { showQueue() }.also { queueButton = it })
         footer.addView(button("MIKROFON") { requestMic() })
         footer.addView(label("Skor otomatis akan ditambahkan setelah acuan nada lagu tersedia.", 11f, Color.LTGRAY))
         root.addView(footer)
@@ -161,8 +162,8 @@ class MainActivity : Activity() {
                     suggestions.removeAllViews(); results.removeAllViews(); status.text="Ditemukan ${found.size} video karaoke. Pilih lagu dengan tombol arah lalu OK."
                     found.forEach { (id,title,channel) ->
                         val row=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(4,4,4,8) }
-                        row.addView(button("▶  $title  •  $channel") { playVideo(id); currentVideoId=id; if (queue.none { it.first==id }) queue.add(id to title); status.text="Memutar: $title" })
-                        row.addView(button("+ TAMBAH ANTREAN") { queue.add(id to title); status.text="Ditambahkan ke antrean: ${queue.size} lagu." })
+                        row.addView(button("▶  $title  •  $channel") { playVideo(id); currentVideoId=id; if (queue.none { it.first==id }) queue.add(id to title); updateQueueButton(); status.text="Memutar: $title" })
+                        row.addView(button("+ TAMBAH ANTREAN") { queue.add(id to title); updateQueueButton(); status.text="Ditambahkan ke antrean: ${queue.size} lagu." })
                         results.addView(row)
                     }
                 }
@@ -177,9 +178,28 @@ class MainActivity : Activity() {
         player.loadDataWithBaseURL("https://www.youtube-nocookie.com",html,"text/html","UTF-8",null)
     }
 
+    private fun updateQueueButton() {
+        if (::queueButton.isInitialized) queueButton.text = "ANTREAN (${queue.size})"
+    }
+
     private fun showQueue() {
-        val names=queue.mapIndexed { i, item -> "${i+1}. ${item.second}" }.joinToString("\n").ifEmpty { "Belum ada lagu dalam antrean." }
-        android.app.AlertDialog.Builder(this).setTitle("Antrean lagu").setMessage(names).setPositiveButton("TUTUP",null).show()
+        if (queue.isEmpty()) {
+            android.app.AlertDialog.Builder(this).setTitle("Antrean lagu").setMessage("Belum ada lagu dalam antrean.").setPositiveButton("TUTUP", null).show()
+            return
+        }
+        val names = queue.mapIndexed { i, item -> "${i + 1}. ${item.second}" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Pilih lagu untuk diputar")
+            .setItems(names) { _, index ->
+                val selected = queue.removeAt(index)
+                playVideo(selected.first)
+                currentVideoId = selected.first
+                updateQueueButton()
+                status.text = "Memutar dari antrean: ${selected.second}"
+            }
+            .setNeutralButton("KOSONGKAN") { _, _ -> queue.clear(); updateQueueButton(); status.text = "Antrean dikosongkan." }
+            .setNegativeButton("TUTUP", null)
+            .show()
     }
 
     private fun requestMic() {
