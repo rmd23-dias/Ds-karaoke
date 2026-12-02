@@ -46,7 +46,16 @@ class MainActivity : Activity() {
     private fun buildHome() {
         root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(bg); setPadding(22,14,22,14) }
         val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-        header.addView(label("DS KARAOKE", 28f, purple), LinearLayout.LayoutParams(0, -2, 1f))
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ds_karaoke_icon)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Logo DS KARAOKE"
+        }
+        header.addView(logo, LinearLayout.LayoutParams(68, 68).apply { rightMargin = 12 })
+        val brand = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_VERTICAL }
+        brand.addView(label("DS KARAOKE", 28f, purple))
+        brand.addView(label("NYANYIKAN LAGU FAVORITMU", 11f, Color.LTGRAY))
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(label("Karaoke YouTube • Android TV", 13f, Color.LTGRAY))
         root.addView(header)
         root.addView(label("Cari semua lagu karaoke", 19f))
