@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         searchBox = EditText(this).apply {
             hint="Ketik judul lagu atau penyanyi"; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            textSize=17f; singleLine=true; setBackgroundColor(Color.rgb(39,31,53))
+            textSize=17f; setSingleLine(true); setBackgroundColor(Color.rgb(39,31,53))
         }
         searchRow.addView(searchBox, LinearLayout.LayoutParams(0,58,1f))
         searchRow.addView(button("CARI") { searchSongs() })
