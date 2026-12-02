@@ -1,0 +1,143 @@
+package id.dsgame.dskaraoke
+
+import android.Manifest
+import android.app.Activity
+import android.os.Bundle
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URLEncoder
+import java.net.URL
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+    private val bg = Color.rgb(12, 9, 20)
+    private val purple = Color.rgb(168, 85, 247)
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var root: LinearLayout
+    private lateinit var searchBox: EditText
+    private lateinit var results: LinearLayout
+    private lateinit var player: WebView
+    private lateinit var status: TextView
+    private val queue = mutableListOf<Pair<String,String>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+        buildHome()
+    }
+
+    private fun label(text: String, size: Float, color: Int = Color.WHITE): TextView =
+        TextView(this).apply { this.text=text; textSize=size; setTextColor(color); typeface=Typeface.DEFAULT_BOLD; setPadding(12,10,12,10) }
+
+    private fun button(text: String, action: () -> Unit): Button =
+        Button(this).apply { this.text=text; isFocusable=true; setOnClickListener { action() }; setTextColor(Color.WHITE); setBackgroundTintList(android.content.res.ColorStateList.valueOf(purple)) }
+
+    private fun buildHome() {
+        root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(bg); setPadding(22,14,22,14) }
+        val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        header.addView(label("DS KARAOKE", 28f, purple), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(label("Karaoke YouTube • Android TV", 13f, Color.LTGRAY))
+        root.addView(header)
+        root.addView(label("Cari semua lagu karaoke", 19f))
+        val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        searchBox = EditText(this).apply {
+            hint="Ketik judul lagu atau penyanyi"; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+            textSize=17f; singleLine=true; setBackgroundColor(Color.rgb(39,31,53))
+        }
+        searchRow.addView(searchBox, LinearLayout.LayoutParams(0,58,1f))
+        searchRow.addView(button("CARI") { searchSongs() })
+        root.addView(searchRow)
+        status = label("Masukkan kata kunci, lalu pilih CARI.", 13f, Color.LTGRAY)
+        root.addView(status)
+        val body = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        results = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val leftScroll = ScrollView(this).apply { addView(results) }
+        body.addView(leftScroll, LinearLayout.LayoutParams(0,-1,1.1f))
+        player = WebView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            settings.javaScriptEnabled=true; settings.domStorageEnabled=true; settings.mediaPlaybackRequiresUserGesture=true
+            webChromeClient=WebChromeClient(); webViewClient=WebViewClient()
+        }
+        body.addView(player, LinearLayout.LayoutParams(0,-1,1.4f))
+        root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
+        val footer = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        footer.addView(button("ANTREAN: 0") { showQueue() })
+        footer.addView(button("MIKROFON") { requestMic() })
+        footer.addView(label("Skor otomatis akan ditambahkan setelah acuan nada lagu tersedia.", 11f, Color.LTGRAY))
+        root.addView(footer)
+        setContentView(root)
+    }
+
+    private fun searchSongs() {
+        val query = searchBox.text.toString().trim()
+        if (query.isEmpty()) { status.text="Ketik judul lagu atau nama penyanyi."; return }
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            status.text="API key YouTube belum dipasang. Gunakan tombol pencarian YouTube."
+            results.removeAllViews()
+            results.addView(button("BUKA PENCARIAN YOUTUBE") {
+                val q=URLEncoder.encode("$query karaoke","UTF-8")
+                player.loadUrl("https://www.youtube.com/results?search_query=$q")
+            })
+            return
+        }
+        status.text="Sedang mencari lagu…"
+        worker.execute {
+            try {
+                val q=URLEncoder.encode("$query karaoke","UTF-8")
+                val url=URL("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=15&q=$q&key=${BuildConfig.YOUTUBE_API_KEY}")
+                val conn=url.openConnection() as HttpURLConnection
+                conn.connectTimeout=15000; conn.readTimeout=15000
+                val data=conn.inputStream.bufferedReader().use { it.readText() }
+                val items=JSONObject(data).getJSONArray("items")
+                val found=mutableListOf<Triple<String,String,String>>()
+                for(i in 0 until items.length()) {
+                    val item=items.getJSONObject(i); val id=item.getJSONObject("id").getString("videoId")
+                    val snippet=item.getJSONObject("snippet")
+                    found.add(Triple(id,snippet.getString("title"),snippet.getString("channelTitle")))
+                }
+                runOnUiThread {
+                    results.removeAllViews(); status.text="Ditemukan ${found.size} video karaoke."
+                    found.forEach { (id,title,channel) ->
+                        val row=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(4,4,4,8) }
+                        row.addView(label(title,14f))
+                        row.addView(label(channel,11f,Color.LTGRAY))
+                        row.addView(button("PUTAR") { playVideo(id); queue.add(id to title) })
+                        row.addView(button("TAMBAH ANTREAN") { queue.add(id to title); status.text="Ditambahkan ke antrean: ${queue.size} lagu." })
+                        results.addView(row)
+                    }
+                }
+            } catch(e: Exception) {
+                runOnUiThread { status.text="Pencarian gagal. Periksa internet dan API key YouTube."; }
+            }
+        }
+    }
+
+    private fun playVideo(id: String) {
+        val html="""<!doctype html><html><body style="margin:0;background:#000"><div id="player"></div><script src="https://www.youtube.com/iframe_api"></script><script>function onYouTubeIframeAPIReady(){new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',playerVars:{autoplay:1,controls:1,playsinline:1,rel:0}});}</script></body></html>"""
+        player.loadDataWithBaseURL("https://www.youtube-nocookie.com",html,"text/html","UTF-8",null)
+    }
+
+    private fun showQueue() {
+        val names=queue.mapIndexed { i, item -> "${i+1}. ${item.second}" }.joinToString("\n").ifEmpty { "Belum ada lagu dalam antrean." }
+        android.app.AlertDialog.Builder(this).setTitle("Antrean lagu").setMessage(names).setPositiveButton("TUTUP",null).show()
+    }
+
+    private fun requestMic() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
+            status.text="Izin mikrofon aktif. Penilaian nada belum aktif sampai acuan nada lagu tersedia."
+        } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),77)
+    }
+
+    override fun onDestroy() { super.onDestroy(); worker.shutdownNow(); player.destroy() }
+}
