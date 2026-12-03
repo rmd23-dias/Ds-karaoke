@@ -50,7 +50,26 @@ class MainActivity : Activity() {
         TextView(this).apply { this.text=text; textSize=size; setTextColor(color); typeface=Typeface.DEFAULT_BOLD; setPadding(12,10,12,10) }
 
     private fun button(text: String, action: () -> Unit): Button =
-        Button(this).apply { this.text=text; isFocusable=true; setOnClickListener { action() }; setTextColor(Color.WHITE); setBackgroundTintList(android.content.res.ColorStateList.valueOf(purple)) }
+        Button(this).apply {
+            this.text=text
+            isFocusable=true
+            isFocusableInTouchMode=true
+            setOnClickListener { action() }
+            setTextColor(Color.WHITE)
+            val states = arrayOf(
+                intArrayOf(android.R.attr.state_focused),
+                intArrayOf(android.R.attr.state_pressed),
+                intArrayOf()
+            )
+            val colors = intArrayOf(Color.rgb(0,220,255), Color.rgb(126,34,206), purple)
+            setBackgroundTintList(android.content.res.ColorStateList(states, colors))
+            setOnFocusChangeListener { view, focused ->
+                view.scaleX = if (focused) 1.045f else 1f
+                view.scaleY = if (focused) 1.045f else 1f
+                view.elevation = if (focused) 14f else 2f
+                setTextColor(if (focused) Color.BLACK else Color.WHITE)
+            }
+        }
 
     private fun buildHome() {
         root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(bg); setPadding(22,14,22,14) }
@@ -71,7 +90,18 @@ class MainActivity : Activity() {
         val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         searchBox = EditText(this).apply {
             hint="Ketik judul lagu atau penyanyi"; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            textSize=17f; setSingleLine(true); setBackgroundColor(Color.rgb(39,31,53))
+            textSize=17f; setSingleLine(true); isFocusable=true; isFocusableInTouchMode=true
+            setPadding(18,8,18,8)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(39,31,53)); cornerRadius=12f
+                setStroke(2, Color.rgb(105,85,130))
+            }
+            setOnFocusChangeListener { view, focused ->
+                (view.background as? android.graphics.drawable.GradientDrawable)?.setStroke(
+                    if (focused) 4 else 2, if (focused) Color.rgb(0,220,255) else Color.rgb(105,85,130)
+                )
+                view.scaleX = if (focused) 1.015f else 1f
+            }
         }
         searchRow.addView(searchBox, LinearLayout.LayoutParams(0,58,1f))
         searchRow.addView(button("CARI") { searchSongs() })
@@ -92,8 +122,12 @@ class MainActivity : Activity() {
         player = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled=true; settings.domStorageEnabled=true; settings.mediaPlaybackRequiresUserGesture=false
-            isFocusable=false; isFocusableInTouchMode=false
-            webChromeClient=WebChromeClient(); webViewClient=WebViewClient()
+            isFocusable=true; isFocusableInTouchMode=true
+            webChromeClient=WebChromeClient()
+            webViewClient=WebViewClient()
+            setOnFocusChangeListener { view, focused ->
+                view.elevation = if (focused) 12f else 0f
+            }
         }
         body.addView(player, LinearLayout.LayoutParams(0,-1,1.4f))
         root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
@@ -139,8 +173,12 @@ class MainActivity : Activity() {
         val query = searchBox.text.toString().trim()
         if (query.isEmpty()) { status.text="Ketik judul lagu atau nama penyanyi."; return }
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
-            status.text="API key YouTube belum dipasang. Hasil lagu belum dapat ditampilkan di dalam aplikasi."
             results.removeAllViews()
+            suggestions.removeAllViews()
+            status.text="Pencarian YouTube dibuka di panel kanan. Gunakan tombol arah remote dan OK untuk memilih video."
+            val q = URLEncoder.encode(query, "UTF-8")
+            player.loadUrl("https://m.youtube.com/results?search_query=$q")
+            player.requestFocus()
             return
         }
         status.text="Sedang mencari lagu…"
@@ -174,8 +212,9 @@ class MainActivity : Activity() {
     }
 
     private fun playVideo(id: String) {
-        val html="""<!doctype html><html><body style="margin:0;background:#000"><div id="player"></div><script src="https://www.youtube.com/iframe_api"></script><script>function onYouTubeIframeAPIReady(){window.ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',playerVars:{autoplay:1,controls:0,disablekb:1,playsinline:1,rel:0}});}</script></body></html>"""
+        val html="""<!doctype html><html><body style="margin:0;background:#000"><div id="player"></div><script src="https://www.youtube.com/iframe_api"></script><script>function onYouTubeIframeAPIReady(){window.ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',playerVars:{autoplay:1,controls:1,disablekb:0,playsinline:1,rel:0}});}</script></body></html>"""
         player.loadDataWithBaseURL("https://www.youtube-nocookie.com",html,"text/html","UTF-8",null)
+        player.requestFocus()
     }
 
     private fun updateQueueButton() {
